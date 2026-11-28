@@ -35,23 +35,38 @@ public final class Gate2Travel
 
 | Member | Meaning |
 |--------|---------|
-| `convenience init(navigationController: UINavigationController, onComplete: @escaping (String) -> Void, onFail: @escaping (ESimFlowError) -> Void)` | Creates the flow on the app's navigation controller with the strings from `configure(localization:)`, or the bundled ones. Precondition failure if the SDK is not configured. |
-| `init(navigationController: UINavigationController, onComplete: @escaping (String) -> Void, onFail: @escaping (ESimFlowError) -> Void, localization: ESimsLocalization)` | Same, with strings for this flow only. |
+| `convenience init(navigationController: UINavigationController, onComplete: @escaping (String) -> Void, onFail: @escaping (ESimFlowError) -> Void, onCancel: @escaping () -> Void)` | Creates the flow on the app's navigation controller with the strings from `configure(localization:)`, or the bundled ones. Precondition failure if the SDK is not configured. |
+| `init(navigationController: UINavigationController, onComplete: @escaping (String) -> Void, onFail: @escaping (ESimFlowError) -> Void, onCancel: @escaping () -> Void, localization: ESimsLocalization)` | Same, with strings for this flow only. |
 | `func start(onProcessPayment: @escaping (String) -> Void)` | Pushes the browse-and-buy flow, starting at destinations. `onProcessPayment(orderId)` fires after an order is created. |
-| `func showMyESims(onProcessPayment: @escaping (String) -> Void)` | Pushes the user's purchased eSIMs. Requires a non-blank `userId`, else `onFail(.userIdRequired)` and nothing opens. `onProcessPayment` fires for top-ups. |
-| `func showOrderResult(orderId: String)` | Activation screen for a paid order. After `start` / `showMyESims`: presented full screen. On a fresh instance: pushed with the back button hidden. |
+| `func showMyESims(onProcessPayment: @escaping (String) -> Void)` | Pushes the user's purchased eSIMs. Requires a non-blank `userId`, else `onFail(.userIdRequired)` (no `orderId`) and nothing opens. `onProcessPayment` fires for top-ups. |
+| `func showOrderResult(orderId: String)` | Activation screen for a paid order; it confirms the order when it appears. After `start` / `showMyESims` / an order link: presented full screen; it does not appear (and the order is not confirmed) while the app's payment UI is still presented, so call it in the payment UI's dismissal completion. On a fresh instance: pushed with the back button hidden. |
+| `func open(_ link: ESimDeepLink, onProcessPayment: @escaping (String) -> Void)` | Opens a link. `.orderDetail`: pushes My eSIMs, then that order on top once it is found in the first five pages of history, else an "Order not found" alert over the list; needs a non-blank `userId`, else `onFail(.userIdRequired)` with the link's `orderId` and nothing opens; `onProcessPayment` fires for top-ups. `.orderResult`: same as `showOrderResult(orderId:)` on this instance. |
 
-Callback behaviour:
-- `onComplete(orderId)`: Done or Close on the activation screen. The SDK dismisses the activation screen; the app pops the pushed eSIM screens.
-- `onFail(ESimFlowError)`: only for the codes listed below.
-- All callbacks run on the main thread. Use a new instance per entry; a second `start` / `showMyESims` on the same instance abandons the earlier flow.
+Callback behaviour (one outcome per launch: at most one of `onComplete`, `onFail`, `onCancel`, never one twice):
+- `onComplete(orderId)`: the activation screen confirmed the order and the user tapped X. After `start` / `showMyESims` / an order link, the SDK dismisses the activation screen and the app pops the pushed eSIM screens; on a fresh instance the app pops the activation screen.
+- `onFail(ESimFlowError)`: terminal, for the codes listed below. Pop as for `onComplete`. `orderId` is set when an order exists.
+- `onCancel()`: the user left before the order was handed over, by Back or swipe-back from the flow's first screen (the destination list or the My eSIMs list). Never after `onProcessPayment` received an order or the activation screen showed, never after `onComplete` / `onFail`, never for Back from a deeper screen, never for a fresh instance's `showOrderResult`. No argument; the SDK screens are already gone, so pop nothing.
+- An order still being created when the user leaves is never handed to `onProcessPayment`. An order that could not be created shows the SDK's alert on plan detail and calls nothing.
+- All callbacks run on the main thread. Use a new instance per entry; a second `start` / `showMyESims` / order-link `open` on the same instance abandons the earlier flow.
+
+## ESimDeepLink
+
+```swift
+public enum ESimDeepLink: Sendable, Hashable {
+    case orderDetail(orderId: String)
+    case orderResult(orderId: String)
+    public init?(url: URL)
+}
+```
+
+`init?(url:)` returns nil for any URL that is not an eSIM link. It reads only the part from `gate2travel` on, so any scheme or path prefix works: `<scheme>://gate2travel/esim/orders/<orderId>` is `.orderDetail`, the same with `/success` appended is `.orderResult`, and `https://<domain>/<any path>/gate2travel/esim/orders/<orderId>[/success]` works too. Route words match in any letter case; the order ID is kept as written.
 
 ## SwiftUI views
 
 | Signature | Meaning |
 |-----------|---------|
-| `struct ESimsFlowView: UIViewControllerRepresentable` `init(onComplete: @escaping (String) -> Void, onProcessPayment: @escaping (String) -> Void, onFail: @escaping (ESimFlowError) -> Void)` and `init(localization: ESimsLocalization, onComplete: @escaping (String) -> Void, onProcessPayment: @escaping (String) -> Void, onFail: @escaping (ESimFlowError) -> Void)` | Browse-and-buy flow in its own navigation controller. Without `localization`, uses the strings from `configure(localization:)`. No `showOrderResult` hook. Present as a sheet. Precondition failure if not configured. |
-| `@MainActor struct ESimOrderDetailsView: UIViewControllerRepresentable` `init(orderId: String, onComplete: @escaping (String) -> Void, onFail: @escaping (ESimFlowError) -> Void)` and `init(orderId: String, localization: ESimsLocalization, onComplete: @escaping (String) -> Void, onFail: @escaping (ESimFlowError) -> Void)` | Activation screen for a paid order. Without `localization`, uses the strings from `configure(localization:)`. Use after payment instead of `showOrderResult`. Precondition failure if not configured. |
+| `struct ESimsFlowView: UIViewControllerRepresentable` `init(onComplete: @escaping (String) -> Void, onProcessPayment: @escaping (String) -> Void, onFail: @escaping (ESimFlowError) -> Void, onCancel: @escaping () -> Void)` and `init(localization: ESimsLocalization, onComplete:onProcessPayment:onFail:onCancel:)` | Browse-and-buy flow in its own navigation controller. Without `localization`, uses the strings from `configure(localization:)`. No `showOrderResult` hook. Present as a sheet. Fires `onCancel` once when removed before an order is handed over; never `onComplete` or `onFail` (no activation screen). Precondition failure if not configured. |
+| `@MainActor struct ESimOrderDetailsView: UIViewControllerRepresentable` `init(orderId: String, onComplete: @escaping (String) -> Void, onFail: @escaping (ESimFlowError) -> Void, onCancel: @escaping () -> Void)` and `init(orderId: String, localization: ESimsLocalization, onComplete:onFail:onCancel:)` | Activation screen for a paid order; use after payment instead of `showOrderResult`. X on a confirmed order: `onComplete`; Close after a failure: `onFail(.orderConfirmationFailed)` with `orderId`. Never calls `onCancel`; removal before X / Close reports nothing. Precondition failure if not configured. |
 
 ## ESimsAvailability
 
@@ -68,6 +83,7 @@ public struct ESimFlowError: Sendable {
     public let message: String
     public let isRetryable: Bool
     public let httpStatusCode: Int?
+    public let orderId: String?   // set when an order exists; reconcile it
 }
 ```
 
@@ -77,9 +93,9 @@ No public initializer. `httpStatusCode` is currently always nil.
 
 | Case | Raw value | Sent | Meaning |
 |------|-----------|------|---------|
-| `orderCreationFailed` | `ORDER_CREATION_FAILED` | Yes | Creating the order after Buy failed. Retryable. Localized message. |
-| `orderConfirmationFailed` | `ORDER_CONFIRMATION_FAILED` | Yes | Activation screen could not load or confirm the order; every failed attempt. Retryable. Localized message. |
-| `userIdRequired` | `USER_ID_REQUIRED` | Yes | `showMyESims` without a `userId`. Not retryable. English developer message. |
+| `orderConfirmationFailed` | `ORDER_CONFIRMATION_FAILED` | Yes | Close on the activation screen's error state, after any number of Try Again. Retryable. Localized message. `orderId` is the order shown. |
+| `userIdRequired` | `USER_ID_REQUIRED` | Yes | `showMyESims` or an order link without a `userId`. Not retryable. English developer message. `orderId` is the link's order, nil for `showMyESims`. |
+| `orderCreationFailed` | `ORDER_CREATION_FAILED` | No | No longer sent: the SDK shows its own alert on plan detail. Kept so code that names it compiles. |
 | `networkError`, `unauthorized`, `forbidden`, `notFound`, `serverError`, `parseError`, `unknown` | `NETWORK_ERROR`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `SERVER_ERROR`, `PARSE_ERROR`, `UNKNOWN` | No | Reserved. |
 
 Always switch with a `default` branch.
@@ -88,7 +104,7 @@ Always switch with a `default` branch.
 
 | Type | Meaning |
 |------|---------|
-| `protocol ESimsLocalization: Sendable` | All eSIM strings. Some members (filter, top-up, discount, banner strings) have English default implementations that show English in every language unless implemented. |
+| `protocol ESimsLocalization: Sendable` | All eSIM strings. Some members (filter, top-up, discount, banner strings, and `myEsimsLinkedOrderNotFoundTitle` / `Message` / `Dismiss` for the order link's "Order not found" alert) have English default implementations that show English in every language unless implemented. |
 | `struct DefaultESimsLocalization: ESimsLocalization` `init()` | Bundled strings in en/ru/az. |
 | `protocol SDKLocalizationProvider: Sendable` | Argument of `configure(localization:)`. Its `esims` part is used by every eSIM entry point created without its own `localization`. |
 | `struct DefaultSDKLocalization` `init()`, `init(common: CommonLocalization, esims: ESimsLocalization)` | Provider for `configure`. `init()` uses the bundled strings. |

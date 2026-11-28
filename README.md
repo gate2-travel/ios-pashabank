@@ -1,6 +1,6 @@
 # Gate2Travel eSIM SDK for iOS
 
-Version 1.11.0
+Version 2.0.0
 
 The Gate2Travel SDK adds a complete eSIM store to your iOS app: destination search, data plans, purchase, activation (QR code and direct install), the user's purchased eSIMs, and top-ups. The SDK owns every screen. Your app configures it, opens a flow on your navigation controller, takes the payment, and receives the result through callbacks.
 
@@ -17,7 +17,10 @@ The Gate2Travel SDK adds a complete eSIM store to your iOS app: destination sear
 9. [Localization](#9-localization)
 10. [Logging and debugging](#10-logging-and-debugging)
 11. [Troubleshooting](#11-troubleshooting)
-12. [Support](#12-support)
+12. [Upgrading from 1.x](#12-upgrading-from-1x)
+13. [Support](#13-support)
+
+Reference: [Callbacks and events](docs/callbacks-and-events.md), every callback and log event with what fires when.
 
 ---
 
@@ -73,14 +76,14 @@ Use one of the two paths below. Both give you the same three frameworks.
 1. Make sure Xcode can reach the private repository: **Xcode > Settings > Accounts**, add the GitHub account that was given access to `gate2-travel/ios-pashabank`. On CI, provide an SSH key or a Git credential helper for the same account.
 2. **File > Add Package Dependencies...**
 3. Enter `https://github.com/gate2-travel/ios-pashabank.git`.
-4. Choose a version rule, for example **Up to Next Major Version** from `1.11.0`.
+4. Choose a version rule, for example **Up to Next Major Version** from `2.0.0`.
 5. Add the product **Gate2TravelSDK** to your app target.
 
 In a `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/gate2-travel/ios-pashabank.git", from: "1.11.0"),
+    .package(url: "https://github.com/gate2-travel/ios-pashabank.git", from: "2.0.0"),
 ],
 targets: [
     .target(
@@ -92,11 +95,11 @@ targets: [
 ]
 ```
 
-Release tags are named `v<version>`, for example `v1.11.0`.
+Release tags are named `v<version>`, for example `v2.0.0`.
 
 ### 3.2 Manual XCFrameworks
 
-1. Open the release page for the version you want, for example https://github.com/gate2-travel/ios-pashabank/releases/tag/v1.11.0, and download the three files under **Assets**. The same files are in the repository's `Frameworks` folder at that tag.
+1. Open the release page for the version you want, for example https://github.com/gate2-travel/ios-pashabank/releases/tag/v2.0.0, and download the three files under **Assets**. The same files are in the repository's `Frameworks` folder at that tag.
 2. Unzip all three archives:
    - `Gate2TravelCore.xcframework.zip`
    - `Gate2TravelESims.xcframework.zip`
@@ -142,7 +145,11 @@ final class TravelViewController: UIViewController {
         let flow = ESimsFlow(
             navigationController: navigationController,
             onComplete: { [weak self] _ in self?.closeESimFlow() },
-            onFail: { error in print("eSIM [\(error.code.rawValue)]: \(error.message)") },
+            onFail: { [weak self] error in
+                print("eSIM [\(error.code.rawValue)]: \(error.message)")
+                self?.closeESimFlow()
+            },
+            onCancel: { [weak self] in self?.esimFlow = nil },
         )
         esimFlow = flow
 
@@ -153,7 +160,7 @@ final class TravelViewController: UIViewController {
 
     private func pay(orderId: String) {
         Task { [weak self] in
-            // Your own payment step.
+            // Your own payment step. Dismiss your payment UI before it returns.
             let paid = await MyPayments.pay(orderId: orderId)
             if paid {
                 self?.esimFlow?.showOrderResult(orderId: orderId)
@@ -162,6 +169,7 @@ final class TravelViewController: UIViewController {
     }
 
     private func closeESimFlow() {
+        esimFlow = nil
         guard let navigationController else { return }
         let stack = navigationController.viewControllers
         guard returnDepth > 0, stack.count > returnDepth else { return }
@@ -170,11 +178,12 @@ final class TravelViewController: UIViewController {
 }
 ```
 
-Three rules to keep in mind:
+Four rules to keep in mind:
 
 - **Configure first.** Creating any eSIM entry point before a successful `configure` stops the app with a precondition failure. Guard with `ESimsAvailability.isAvailable`.
-- **Keep the `ESimsFlow`.** Call `showOrderResult(orderId:)` on the same instance that started the flow.
-- **Pop in `onComplete`.** The SDK closes the activation screen, but leaves the eSIM screens it pushed on your stack. Pop back to where the flow started.
+- **Keep the `ESimsFlow`.** Call `showOrderResult(orderId:)` on the same instance that started the flow, after your payment UI is dismissed.
+- **Pop in `onComplete` and in `onFail`.** The SDK closes the activation screen, but leaves the eSIM screens it pushed on your stack. Pop back to where the flow started.
+- **Pop nothing in `onCancel`.** The user has already left the eSIM screens.
 
 ---
 
@@ -233,6 +242,7 @@ public final class ESimsFlow {
         navigationController: UINavigationController,
         onComplete: @escaping (String) -> Void,
         onFail: @escaping (ESimFlowError) -> Void,
+        onCancel: @escaping () -> Void,
     )
 
     /// Uses `localization` for this flow only.
@@ -240,12 +250,14 @@ public final class ESimsFlow {
         navigationController: UINavigationController,
         onComplete: @escaping (String) -> Void,
         onFail: @escaping (ESimFlowError) -> Void,
+        onCancel: @escaping () -> Void,
         localization: ESimsLocalization,
     )
 
     public func start(onProcessPayment: @escaping (String) -> Void)
     public func showMyESims(onProcessPayment: @escaping (String) -> Void)
     public func showOrderResult(orderId: String)
+    public func open(_ link: ESimDeepLink, onProcessPayment: @escaping (String) -> Void)
 }
 ```
 
@@ -254,34 +266,48 @@ public final class ESimsFlow {
 | `start(onProcessPayment:)` | Destination list | A "Buy an eSIM" button |
 | `showMyESims(onProcessPayment:)` | My eSIMs list | An "eSIMs" row in your orders, wallet or profile |
 | `showOrderResult(orderId:)` | Activation screen | Returning from payment, or reopening a paid order |
+| `open(_:onProcessPayment:)` | The order under My eSIMs, or the activation screen | A link your app received ([Links](#67-links-into-the-esim-screens)) |
 
-All callbacks run on the main thread. Use a new `ESimsFlow` for each entry: calling `start` or `showMyESims` again on the same instance abandons the flow it started before.
+All callbacks run on the main thread. Use a new `ESimsFlow` for each entry: calling `start`, `showMyESims` or `open` with an order link again on the same instance abandons the flow it started before.
+
+**One outcome per launch.** Each launch reports at most one of these three, and never one twice:
+
+| Callback | Fires | What your app does |
+|----------|-------|--------------------|
+| `onComplete(orderId)` | The activation screen confirmed the order and the user tapped **X**. | Pop back to where the flow started. The eSIM is issued. |
+| `onFail(error)` | The launch ended without a confirmed order: the user tapped **Close** on the activation screen's error state, or My eSIMs or an order link could not open without a `userId`. | Pop back, as for `onComplete`. When `error.orderId` is set, the customer may have paid: reconcile that order. |
+| `onCancel()` | The user left before the order was handed to you: Back or the swipe-back gesture from the flow's first screen (the destination list or the My eSIMs list). | Nothing to pop: the user is already back on your screen. Release the `ESimsFlow` and clear the state you kept for this flow. It carries no order ID. |
+
+Once `onProcessPayment` has received an order, a top-up included, leaving the eSIM screens calls nothing. An order still being created when the user leaves is never handed to you. An order that could not be created is not an outcome either: the SDK says so in an alert on the plan detail screen, and the user can tap **Buy Now** again. The full rules are in [Callbacks and events](docs/callbacks-and-events.md).
 
 ### 6.2 Screens
 
 ```
 start(onProcessPayment:)
 
-  DESTINATION → PLANS → DETAIL ── Buy ──▶ onProcessPayment(orderId)
-      │                                  │  your payment
-      │                                  ▼
-      │                        showOrderResult(orderId:)
-      │                                  │
-      │                               RESULT ── Done / Close ──▶ onComplete(orderId)
+  DESTINATION → PLANS → DETAIL ── Buy Now ──▶ onProcessPayment(orderId)
+      │                                      │  your payment
+      │                                      ▼
+      │                            showOrderResult(orderId:)
+      │                                      │
+      │                                   RESULT ── X ─────▶ onComplete(orderId)
+      │                                      └───── Close ──▶ onFail(error)
       ├──▶ MY ESIMS → ESIM DETAIL
       └──▶ FAQ
 
 showMyESims(onProcessPayment:)
 
-  MY ESIMS → ESIM DETAIL ── Top up ──▶ PLANS → DETAIL ── Buy ──▶ onProcessPayment(orderId)
+  MY ESIMS → ESIM DETAIL ── Top up ──▶ PLANS → DETAIL ── Buy Now ──▶ onProcessPayment(orderId)
 ```
+
+Back from the flow's first screen, before an order is handed to you, sends `onCancel()`.
 
 | Screen | Purpose |
 |--------|---------|
 | **Destination** | Choose a country or region. Shows promotional banners and, for a user with an eSIM, their latest eSIM with a link to My eSIMs. |
 | **Plans** | Data amount, validity and price, with filters and a device compatibility check. Discounted plans show the original price struck through. |
-| **Detail** | Plan details and the Buy button. |
-| **Result** | QR code and an install button. Direct install on iOS 17.4+, Settings on earlier versions. |
+| **Detail** | Plan details and the **Buy Now** button. If the order cannot be created, an alert here says why. |
+| **Result** | The activation screen: QR code and, on a compatible device, an install button. Direct install on iOS 17.4+, Settings on earlier versions. It closes with the **X** button at the top. If the order cannot be confirmed, it shows the error with **Try Again** and **Close**. |
 | **My eSIMs** | Purchased eSIMs with data usage and status. |
 | **eSIM Detail** | Activation details, install steps and top-up. |
 | **FAQ** | Common questions about eSIMs. |
@@ -292,7 +318,11 @@ showMyESims(onProcessPayment:)
 let flow = ESimsFlow(
     navigationController: navigationController,
     onComplete: { [weak self] _ in self?.closeESimFlow() },
-    onFail: { error in print("eSIM [\(error.code.rawValue)]: \(error.message)") },
+    onFail: { [weak self] error in
+        print("eSIM [\(error.code.rawValue)]: \(error.message)")
+        self?.closeESimFlow()
+    },
+    onCancel: { [weak self] in self?.esimFlow = nil },
 )
 esimFlow = flow
 
@@ -302,8 +332,9 @@ flow.showMyESims(onProcessPayment: { [weak self] orderId in
 })
 ```
 
-- **A `userId` is required.** With a missing or blank `userId`, nothing opens and `onFail` receives `.userIdRequired`. The app does not crash.
+- **A `userId` is required.** With a missing or blank `userId`, nothing opens and `onFail` receives `.userIdRequired`, with no `orderId`. The app does not crash.
 - **Top-up needs an Active eSIM.** The Top up button appears only on eSIMs with Active status. It creates a new add-on order and goes through the same payment handoff as a first purchase.
+- **Back from the list** sends `onCancel()`, until a top-up is handed to you. Back from an eSIM's details sends nothing.
 
 ### 6.4 Availability
 
@@ -328,35 +359,37 @@ public struct ESimFlowError: Sendable {
     public let message: String
     public let isRetryable: Bool
     public let httpStatusCode: Int?
+    public let orderId: String?
 }
 ```
 
-| `ESimErrorCode` | Raw value | When | `isRetryable` | `message` |
-|-----------------|-----------|------|---------------|-----------|
-| `.orderCreationFailed` | `ORDER_CREATION_FAILED` | Creating the order after Buy failed (purchase or top-up). The user stays on the plan detail screen. | `true` | User-facing text, from the SDK strings or the server |
-| `.orderConfirmationFailed` | `ORDER_CONFIRMATION_FAILED` | The activation screen could not load or confirm the order. Sent on every failed attempt. | `true` | User-facing text, from the SDK strings or the server |
-| `.userIdRequired` | `USER_ID_REQUIRED` | `showMyESims` called without a `userId`. | `false` | English, for developers |
+| `ESimErrorCode` | Raw value | When | `isRetryable` | `orderId` | `message` |
+|-----------------|-----------|------|---------------|-----------|-----------|
+| `.orderConfirmationFailed` | `ORDER_CONFIRMATION_FAILED` | The user tapped **Close** on the activation screen's error state, after any number of **Try Again**. | `true` | The order on the screen | User-facing text, from the SDK strings or the server |
+| `.userIdRequired` | `USER_ID_REQUIRED` | `showMyESims` called, or an order link opened, without a `userId`. | `false` | The link's order; `nil` for `showMyESims` | English, for developers |
 
-The other cases (`.networkError`, `.unauthorized`, `.forbidden`, `.notFound`, `.serverError`, `.parseError`, `.unknown`) are reserved and not sent in this release. `httpStatusCode` is currently always `nil`.
+`.orderCreationFailed` (`ORDER_CREATION_FAILED`) is no longer sent: when **Buy Now** cannot create the order, the SDK says so in an alert on the plan detail screen, and the user can try again. The case is kept so code that names it still compiles. The other cases (`.networkError`, `.unauthorized`, `.forbidden`, `.notFound`, `.serverError`, `.parseError`, `.unknown`) are reserved and not sent in this release. `httpStatusCode` is currently always `nil`.
 
+- `onFail` is terminal. It fires at most once per launch, and nothing follows it. Pop back as you do in `onComplete`. After `start`, `showMyESims` or an order link, the SDK has already dismissed its full-screen activation screen.
+- **`orderId` is set when an order exists.** The customer may have paid for it: reconcile that order on your backend.
 - Problems while browsing (lost connection and similar) are shown inside the SDK screens with a retry and never reach `onFail`.
-- On the activation screen, a failed load shows **Try again** and **Close**, and also calls `onFail`. Use `onFail` to log it. Closing the screen from `onFail` takes the retry away from the user.
-- **Close** on the activation screen calls `onComplete(orderId)`, the same as **Done**.
-- `ESimFlowError` has no public initializer. To unit test your handling, test the code that receives the `code` and `message`.
+- A failed confirmation attempt calls nothing. The activation screen shows **Try Again** and **Close**; `onFail` arrives only when the user taps **Close**.
+- `ESimFlowError` has no public initializer. To unit test your handling, test the code that receives the `code`, `message` and `orderId`.
 - When you switch over `ESimErrorCode`, always include a `default` (or `@unknown default`) branch:
 
 ```swift
 private func handle(_ error: ESimFlowError) {
     switch error.code {
-    case .orderCreationFailed:
-        showAlert(message: error.message)
     case .orderConfirmationFailed:
-        log(error.message)
+        if let orderId = error.orderId {
+            reconcile(orderId: orderId)
+        }
     case .userIdRequired:
         assertionFailure(error.message)
     default:
         log(error.message)
     }
+    closeESimFlow()
 }
 ```
 
@@ -371,6 +404,7 @@ public struct ESimsFlowView: UIViewControllerRepresentable {
         onComplete: @escaping (String) -> Void,
         onProcessPayment: @escaping (String) -> Void,
         onFail: @escaping (ESimFlowError) -> Void,
+        onCancel: @escaping () -> Void,
     )
 
     /// Uses `localization` for this view only.
@@ -379,6 +413,7 @@ public struct ESimsFlowView: UIViewControllerRepresentable {
         onComplete: @escaping (String) -> Void,
         onProcessPayment: @escaping (String) -> Void,
         onFail: @escaping (ESimFlowError) -> Void,
+        onCancel: @escaping () -> Void,
     )
 }
 
@@ -389,6 +424,7 @@ public struct ESimOrderDetailsView: UIViewControllerRepresentable {
         orderId: String,
         onComplete: @escaping (String) -> Void,
         onFail: @escaping (ESimFlowError) -> Void,
+        onCancel: @escaping () -> Void,
     )
 
     /// Uses `localization` for this view only.
@@ -397,11 +433,15 @@ public struct ESimOrderDetailsView: UIViewControllerRepresentable {
         localization: ESimsLocalization,
         onComplete: @escaping (String) -> Void,
         onFail: @escaping (ESimFlowError) -> Void,
+        onCancel: @escaping () -> Void,
     )
 }
 ```
 
 `ESimsFlowView` runs the browse-and-buy flow in its own navigation controller. It has no `showOrderResult` hook: after a successful payment, swap it for `ESimOrderDetailsView` with the same order ID. Present it as a sheet, because its first screen has no close button.
+
+- **`ESimsFlowView`** sends `onCancel()` once when it is removed before an order is handed to you, for example when your sheet closes or the user swipes it down. It has no activation screen, so it never sends `onComplete` or `onFail`. Swapping it for `ESimOrderDetailsView` after `onProcessPayment` sends nothing.
+- **`ESimOrderDetailsView`** confirms the order when it appears. **X** on a confirmed order sends `onComplete(orderId)`; **Close** after a failure sends `onFail(.orderConfirmationFailed)` with `orderId` set. Close your sheet in both. It never sends `onCancel`, and removing it before **X** or **Close** reports nothing.
 
 ```swift
 import Gate2TravelSDK
@@ -419,7 +459,11 @@ struct ESimEntryView: View {
                     ESimOrderDetailsView(
                         orderId: orderId,
                         onComplete: { _ in isPresented = false },
-                        onFail: { error in print("eSIM: \(error.message)") },
+                        onFail: { error in
+                            print("eSIM: \(error.message)")
+                            isPresented = false
+                        },
+                        onCancel: { },
                     )
                 } else {
                     ESimsFlowView(
@@ -431,7 +475,8 @@ struct ESimEntryView: View {
                                 }
                             }
                         },
-                        onFail: { error in print("eSIM: \(error.message)") },
+                        onFail: { _ in isPresented = false },
+                        onCancel: { print("The user left the eSIM store") },
                     )
                 }
             }
@@ -441,22 +486,62 @@ struct ESimEntryView: View {
 
 My eSIMs has no SwiftUI view. From SwiftUI, wrap a `UINavigationController` in your own `UIViewControllerRepresentable` and call `ESimsFlow.showMyESims(onProcessPayment:)` on it.
 
+### 6.7 Links into the eSIM screens
+
+Read the link from a URL your app received (its own scheme, a universal link or a push notification) with `ESimDeepLink(url:)`, then open it on a new `ESimsFlow`:
+
+```swift
+guard let link = ESimDeepLink(url: url),
+      ESimsAvailability.isAvailable,
+      let navigationController else { return }
+returnDepth = navigationController.viewControllers.count
+
+let flow = ESimsFlow(
+    navigationController: navigationController,
+    onComplete: { [weak self] _ in self?.closeESimFlow() },
+    onFail: { [weak self] error in
+        print("eSIM [\(error.code.rawValue)]: \(error.message)")
+        self?.closeESimFlow()
+    },
+    onCancel: { [weak self] in self?.esimFlow = nil },
+)
+esimFlow = flow
+
+flow.open(link, onProcessPayment: { [weak self] orderId in
+    // Fires only when the user tops up the opened eSIM.
+    self?.pay(orderId: orderId)
+})
+```
+
+| Link | `ESimDeepLink` case | Opens |
+|------|---------------------|-------|
+| `<scheme>://gate2travel/esim/orders/<orderId>` | `.orderDetail(orderId:)` | My eSIMs, then that order on top of it once it is found |
+| `<scheme>://gate2travel/esim/orders/<orderId>/success` | `.orderResult(orderId:)` | The activation screen, as `showOrderResult(orderId:)` |
+| `https://<your domain>/<any path>/gate2travel/esim/orders/<orderId>`, with an optional `/success` | As above | As above |
+
+- Your app owns the scheme and the domain. The SDK reads only the part from `gate2travel` on. Route words match in any letter case, and the order ID is passed on exactly as it appears.
+- `ESimDeepLink(url:)` returns `nil` for any URL that is not an eSIM link this SDK version knows.
+- **Order link:** needs a non-blank `userId`, like `showMyESims`; without one, nothing opens and `onFail` receives `.userIdRequired`, with `orderId` set to the link's order. Back leads to the user's other eSIMs, and Back from My eSIMs sends `onCancel()`. When the order is not in the first five pages of the user's eSIM history, the SDK shows an "Order not found" alert over the list, which stays on screen. The link only reads the order, so it is safe to open again, or long after the purchase.
+- **Success link:** opening it confirms the order, which is what issues the eSIM. Send it only once the payment has gone through. On a new `ESimsFlow` the activation screen is pushed with the back button hidden; pop it in `onComplete` and in `onFail`.
+
 ---
 
 ## 7. Payment handoff
 
-1. The user taps **Buy** on the plan detail screen. The SDK creates the order and shows a spinner on the button.
-2. **Order created:** the spinner stops and `onProcessPayment(orderId)` is called on the main thread. **Order failed:** `onFail(.orderCreationFailed)` is called and the user stays on the detail screen.
+1. The user taps **Buy Now** on the plan detail screen. The SDK creates the order and covers the plan detail screen with a full-screen progress overlay.
+2. **Order created:** the overlay goes away and `onProcessPayment(orderId)` is called on the main thread. **Order failed:** the overlay goes away, the SDK shows an alert with the reason, and the user stays on the detail screen and can tap **Buy Now** again. No callback fires, so show nothing yourself.
 3. Your app takes the payment for `orderId` with your own payment provider, presenting its own UI over the SDK screen if needed.
-4. **Payment succeeded:** call `flow.showOrderResult(orderId:)` on the same `ESimsFlow`, from the main thread. The activation screen opens full screen, confirms the order, and shows the QR code and install button.
-5. **Payment failed or cancelled:** there is no SDK call for this. Show your own message. The user stays on the detail screen; tapping **Buy** again creates a new order.
-6. **Done** or **Close** on the activation screen calls `onComplete(orderId)`. The SDK dismisses the activation screen; your app pops the eSIM screens it pushed.
+4. **Payment succeeded:** dismiss your payment UI, then, in the dismissal completion, call `flow.showOrderResult(orderId:)` on the same `ESimsFlow`, from the main thread. The activation screen opens full screen, confirms the order, and shows the QR code and, on a compatible device, the install button. While your payment UI is still presented, the activation screen does not appear and the order is not confirmed.
+5. **Payment failed or cancelled:** there is no SDK call for this. Show your own message. The user stays on the detail screen; tapping **Buy Now** again creates a new order.
+6. **X** on a confirmed order calls `onComplete(orderId)`. If the order cannot be confirmed, the screen shows **Try Again** and **Close**, and **Close** calls `onFail(.orderConfirmationFailed)` with `orderId` set. Either way the SDK dismisses the activation screen; your app pops the eSIM screens it pushed.
 
 Top-ups follow the same steps with a new order ID.
 
-**After payment only.** Call `showOrderResult` only after the payment has completed, with the order ID from `onProcessPayment`. If the order cannot be confirmed, the activation screen shows an error with Try again / Close, and `onFail` receives `.orderConfirmationFailed`.
+**Backing out.** Before an order is handed to you, Back from the flow's first screen sends `onCancel()`. After `onProcessPayment`, leaving the eSIM screens, also after backing out of your payment, sends nothing: the order ID you stored is your record. An order still being created when the user leaves is never handed to you.
 
-**Reopening a paid order.** `showOrderResult(orderId:)` also works on a fresh `ESimsFlow` that has not called `start`, for example from your order history. In that case the activation screen is pushed onto your navigation controller with the back button hidden, and your app pops it in `onComplete`.
+**After payment only.** Call `showOrderResult` only after the payment has completed, with the order ID from `onProcessPayment`. Until the order is confirmed, the activation screen shows an error with **Try Again** and **Close**.
+
+**Reopening a paid order.** `showOrderResult(orderId:)` also works on a fresh `ESimsFlow` that has not called `start`, for example from your order history. In that case the activation screen is pushed onto your navigation controller with the back button hidden, and your app pops it in `onComplete` and in `onFail`. It never sends `onCancel`, and taking the screen off your stack before **X** or **Close** reports nothing.
 
 ---
 
@@ -541,6 +626,7 @@ let flow = ESimsFlow(
     navigationController: navigationController,
     onComplete: { _ in },
     onFail: { _ in },
+    onCancel: { },
     localization: MyESimsLocalization(),
 )
 ```
@@ -548,7 +634,7 @@ let flow = ESimsFlow(
 - The eSIM screens take their text from the `esims` part. The `common` part covers only a few shared texts; keep `DefaultCommonLocalization()` unless you need to change those.
 - Pass `localization` on every `configure` call. A call without it returns to the bundled strings for entry points created afterwards.
 
-- Some members have English default implementations (for example the filter, top-up, discount and banner strings). If you do not implement them, they show in English in every language. Check the release notes for new strings to translate.
+- Some members have English default implementations (for example the filter, top-up, discount and banner strings, and the "Order not found" alert of an order link). If you do not implement them, they show in English in every language. Check the release notes for new strings to translate.
 
 ---
 
@@ -569,9 +655,9 @@ try Gate2Travel.configure(
 
 | Level | What it logs |
 |-------|--------------|
-| `.error` | Failed requests with status code, decoding failures, secure connection setup failure, order creation and confirmation failures, terms loading and acceptance failures. |
-| `.info` | Configuration, request start and completion, screen changes, flow start and completion. |
-| `.verbose` | SDK version, secure connection ready, user actions such as the destination, plan, price, order ID and terms steps. |
+| `.error` | Failed requests with status code, decoding failures, secure connection setup failure, order creation failures and failed confirmation attempts. |
+| `.info` | Configuration, request start and completion, screen changes, flow start, completion, failure and cancel, order confirmation. |
+| `.verbose` | SDK version, secure connection ready, user actions such as the destination, plan, price and order ID. |
 
 The `[Gate2Travel] [LEVEL]` prefix is added to console output only. `onLog` receives the bare message and the level separately.
 
@@ -580,6 +666,8 @@ A request that fails before the server answers (no connection, timeout) logs `..
 - `consoleLevels` controls what reaches the Xcode console and Console.app (subsystem `com.gate2travel.sdk`, category `Gate2Travel`, prefix `[Gate2Travel] [LEVEL]`).
 - `onLog` receives every level, whatever `consoleLevels` says. Forward it to your own logger or crash reporter.
 - In release builds, keep `consoleLevels` at `[]` or `[.error]`.
+
+For every callback and log line that can be used as an event, with an analytics recipe, see [Callbacks and events](docs/callbacks-and-events.md).
 
 ---
 
@@ -596,19 +684,38 @@ A request that fails before the server answers (no connection, timeout) logs `..
 | My eSIMs does not open; `onFail` gets `USER_ID_REQUIRED` | `userId` was empty or blank at `configure` | Configure with the signed-in user's ID |
 | No Top up button | The eSIM is not Active | Expected: top-up is only offered for Active eSIMs |
 | Activation screen shows an error after payment | `showOrderResult` called before the payment completed, or with the wrong order ID | Call it only after payment succeeds, with the ID from `onProcessPayment` |
-| Nothing happens after payment | `showOrderResult` called on a different or released `ESimsFlow` | Keep a strong reference and call it on the instance that ran `start` |
-| eSIM screens stay on the stack after Done | `onComplete` does not pop | Record the stack depth before starting and pop back to it in `onComplete` |
-| Try again disappears from the activation screen | App closes the screen inside `onFail` | Only log `.orderConfirmationFailed`; let the user retry or Close |
+| Nothing happens after payment | Your payment UI is still presented when `showOrderResult` is called, so the activation screen cannot appear and the order is not confirmed. Less often, the `ESimsFlow` was released, so `esimFlow?.showOrderResult` never ran | Dismiss your payment UI and call `showOrderResult` in the dismissal completion; keep a strong reference to the `ESimsFlow` that ran `start` |
+| eSIM screens stay on the stack after X or Close | `onComplete` or `onFail` does not pop | Record the stack depth before starting and pop back to it in `onComplete` and in `onFail` |
+| An alert appears after **Buy Now** and no `onProcessPayment` follows | The order could not be created. The SDK shows that alert itself | Expected: the user can tap **Buy Now** again. Do not show an alert of your own |
+| Build fails after upgrading: missing argument for parameter `onCancel` | 2.0 requires `onCancel` on every eSIM initializer | Pass it; see [Upgrading from 1.x](#12-upgrading-from-1x) |
+| `onComplete` no longer fires after **Close** | Since 2.0, **Close** after a failed confirmation calls `onFail(.orderConfirmationFailed)` | Pop back in `onFail` too, and reconcile `error.orderId` |
+| "Order not found" alert after opening an order link | The order is not in the first five pages of the user's eSIM history, or `userId` belongs to another user | Check the order ID in the link and the configured `userId` |
 | eSIM entry hidden on the Simulator | `isDeviceESimCapable` is always `false` there | Test device gating on a real iPhone |
 | Custom strings passed to `configure` do not appear | The entry point was created with its own `localization` argument, was created before that `configure` call, or a later `configure` call omitted `localization` | Drop the per-entry argument, or pass `localization` on every `configure` call |
 | SDK screens show the system font | `InterVariable.ttf` not in the app | Add the font and list it under `UIAppFonts` |
+| No `onCancel` when the user or your app leaves the eSIM screens | Only the flow's first screen reports a cancel, while it is on top, and only until an order is handed to you. After `onProcessPayment`, `onComplete` or `onFail`, nothing is reported | Expected |
 | `ESimsFlowView` cannot be closed | Pushed or embedded without a close control | Present it as a sheet |
 
 Turn on `consoleLevels: [.error, .info, .verbose]` while you investigate, and include the log, the SDK version (`Gate2Travel.version`) and the environment when you contact support.
 
 ---
 
-## 12. Support
+## 12. Upgrading from 1.x
+
+2.0 gives every eSIM launch one outcome. Change your integration in this order:
+
+1. **Pass `onCancel`** to every `ESimsFlow`, `ESimsFlowView` and `ESimOrderDetailsView` initializer, after `onFail`. Without it the code no longer compiles. Pop nothing in it.
+2. **Pop back in `onFail` too.** **Close** on a failed activation screen now calls `onFail(.orderConfirmationFailed)`, once, and `onComplete` fires only for a confirmed order. Do in `onFail` what you do in `onComplete`.
+3. **Expect one `onFail`, at the end.** A failed confirmation attempt no longer calls `onFail` while **Try Again** is on offer.
+4. **Remove your order-creation alert.** `.orderCreationFailed` is no longer sent: the SDK shows its own alert on the plan detail screen.
+5. **Reconcile `error.orderId`** when it is set: the customer may have paid for that order.
+6. **Expect nothing after the hand-off.** Once `onProcessPayment` has an order, leaving the eSIM screens calls nothing.
+
+`onOrderConfirmed` was never part of a release and does not exist in 2.0: `onComplete` is the confirmation. Order links (`ESimDeepLink`, `open(_:onProcessPayment:)`) are new in 2.0. The details, with every 1.x and 2.0 signature, are in [Callbacks and events](docs/callbacks-and-events.md#upgrading-from-1x).
+
+---
+
+## 13. Support
 
 Contact your Gate2 Travel integration contact. Include:
 
