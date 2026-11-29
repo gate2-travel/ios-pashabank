@@ -702,16 +702,37 @@ Turn on `consoleLevels: [.error, .info, .verbose]` while you investigate, and in
 
 ## 12. Upgrading from 1.x
 
-2.0 gives every eSIM launch one outcome. Change your integration in this order:
+In 2.0 every eSIM launch ends in exactly one callback. Each one tells you what to do next:
 
-1. **Pass `onCancel`** to every `ESimsFlow`, `ESimsFlowView` and `ESimOrderDetailsView` initializer, after `onFail`. Without it the code no longer compiles. Pop nothing in it.
-2. **Pop back in `onFail` too.** **Close** on a failed activation screen now calls `onFail(.orderConfirmationFailed)`, once, and `onComplete` fires only for a confirmed order. Do in `onFail` what you do in `onComplete`.
-3. **Expect one `onFail`, at the end.** A failed confirmation attempt no longer calls `onFail` while **Try Again** is on offer.
-4. **Remove your order-creation alert.** `.orderCreationFailed` is no longer sent: the SDK shows its own alert on the plan detail screen.
-5. **Reconcile `error.orderId`** when it is set: the customer may have paid for that order.
-6. **Expect nothing after the hand-off.** Once `onProcessPayment` has an order, leaving the eSIM screens calls nothing.
+| Callback | What happened | What your app does |
+|:--|:--|:--|
+| `onComplete(orderId)` | The order is confirmed and the user tapped **X** | Pop back to where the flow started |
+| `onFail(error)` | The launch ended without a confirmed order, for example **Close** after a failed confirmation | Pop back the same way. If `error.orderId` is set, the customer may have paid: reconcile that order |
+| `onCancel()` | The user went back before the order was handed to you | Nothing to pop: the user is already on your screen. Release the flow |
 
-`onOrderConfirmed` was never part of a release and does not exist in 2.0: `onComplete` is the confirmation. Order links (`ESimDeepLink`, `open(_:onProcessPayment:)`) are new in 2.0. The details, with every 1.x and 2.0 signature, are in [Callbacks and events](docs/callbacks-and-events.md#upgrading-from-1x).
+So `onComplete` and `onFail` call the same function, and `onCancel` only lets go of the flow. This is the [Quick start](#4-quick-start) code:
+
+```swift
+let flow = ESimsFlow(
+    navigationController: navigationController,
+    onComplete: { [weak self] _ in self?.closeESimFlow() },
+    onFail: { [weak self] error in
+        // The user already saw the error on the SDK screen and tapped Close.
+        // error.orderId is set when the order exists: reconcile it on your backend.
+        self?.closeESimFlow()
+    },
+    onCancel: { [weak self] in self?.esimFlow = nil },
+)
+```
+
+`closeESimFlow()` pops to the stack depth you recorded before `start`, as in Quick start. It pops nothing when the stack is already there, so it is safe in every case.
+
+**Remove from a 1.x integration:**
+
+- **Error alerts in `onFail`.** The SDK shows every error on its own screens: an alert on the plan detail screen when an order cannot be created, **Try Again** and **Close** when it cannot be confirmed. An alert of yours that does not pop leaves the user on the screens under it.
+- **Code that waits for `onComplete` after a failed confirmation.** In 2.0 that ends in `onFail`, once, when the user taps **Close**.
+
+Every 1.x and 2.0 signature is listed in [Callbacks and events](docs/callbacks-and-events.md#upgrading-from-1x).
 
 ---
 

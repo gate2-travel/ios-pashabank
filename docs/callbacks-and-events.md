@@ -590,6 +590,16 @@ Version 2.0 gives every launch one outcome: `onComplete` when it worked, `onFail
 
 ### eSIM: `ESimsFlow`, `ESimsFlowView` and `ESimOrderDetailsView`
 
+**The pattern.** Every eSIM launch ends in exactly one callback, and each one tells you what to do next:
+
+| Callback | What happened | What your app does |
+|:--|:--|:--|
+| `onComplete(orderId)` | The order is confirmed and the user tapped **X** | Close the flow: pop back to the stack depth you recorded, pop the activation screen you pushed, or close your sheet |
+| `onFail(error)` | The launch ended without a confirmed order, for example **Close** after a failed confirmation | Close the flow the same way. If `error.orderId` is set, the customer may have paid: reconcile that order |
+| `onCancel()` | The user left before the order was handed to you | Nothing to close: the user is already back. Release the `ESimsFlow` and the state you kept for the launch |
+
+`onComplete` and `onFail` call the same close function. Once `onProcessPayment` has an order, leaving the eSIM screens calls nothing, and `ESimOrderDetailsView` never calls `onCancel`.
+
 **1. Pass `onCancel`.** Every eSIM initializer now requires it, after `onFail`. The 1.x initializers without it are gone, so code that calls them no longer compiles.
 
 | 1.x | 2.0 |
@@ -601,18 +611,8 @@ Version 2.0 gives every launch one outcome: `onComplete` when it worked, `onFail
 | `ESimOrderDetailsView(orderId:onComplete:onFail:)` | `ESimOrderDetailsView(orderId:onComplete:onFail:onCancel:)` |
 | `ESimOrderDetailsView(orderId:localization:onComplete:onFail:)` | `ESimOrderDetailsView(orderId:localization:onComplete:onFail:onCancel:)` |
 
-In `onCancel`, pop nothing: the user has already left the SDK screens. Release the `ESimsFlow` and clear the state you kept for the launch. `ESimOrderDetailsView` never calls it.
+**2. Close the flow in `onFail` too.** In 1.x, **Close** on a failed activation screen called `onComplete`, and `onFail` fired on every failed attempt while **Try Again** was still on offer. In 2.0 a failed attempt calls nothing, and **Close** calls `onFail(.orderConfirmationFailed)` once, with `orderId` set.
 
-**2. Pop back in `onFail` too.** In 1.x, **Close** on a failed activation screen called `onComplete`, like **X**. In 2.0 it calls `onFail(.orderConfirmationFailed)`, once, and `onComplete` fires only for a confirmed order. After `start`, `showMyESims` or an order link, the SDK dismisses its full-screen activation screen in both cases. Do in `onFail` what you do in `onComplete`: pop back to the depth you recorded, pop the activation screen you pushed, or close your sheet.
-
-**3. `onFail` fires once, at the end.** In 1.x it fired on every failed confirmation attempt, while **Try Again** was still on offer. In 2.0 a failed attempt calls nothing, and `onFail` arrives only when the user gives up. Remove code that waited for a later `onComplete` after a confirmation failure.
-
-**4. Drop your order-creation alert.** `.orderCreationFailed` is no longer sent. The SDK now tells the user in its own alert on the plan detail screen, where they can tap **Buy Now** again. The case stays in `ESimErrorCode`, so a `switch` that names it still compiles; that branch is never reached.
-
-**5. Read `error.orderId`.** `ESimFlowError` has a new `orderId: String?`. It is set when an order exists: a failed confirmation, or an order link that could not open. The customer may have paid for it, so reconcile that order.
-
-**6. Nothing is reported after the hand-off.** Once `onProcessPayment` has received an order, leaving the eSIM screens calls nothing. An order still being created when the user leaves is never handed to `onProcessPayment`.
-
-**7. `onOrderConfirmed` never shipped.** No 1.x release had it, and 2.0 has no such callback. `onComplete` is the confirmation.
+**3. Remove your error alerts.** The SDK shows every error on its own screens: an alert on the plan detail screen when an order cannot be created, **Try Again** and **Close** when it cannot be confirmed. An alert of yours in `onFail` that does not close the flow leaves the user on the screens under it. `.orderCreationFailed` is no longer sent; the case stays in `ESimErrorCode`, so a `switch` that names it still compiles.
 
 **New in 2.0:** order links, read with `ESimDeepLink(url:)` and opened with `open(_:onProcessPayment:)`, and the "Order not found" alert for an order link whose order is missing. A custom `ESimsLocalization` keeps compiling: the alert's three strings, `myEsimsLinkedOrderNotFoundTitle`, `myEsimsLinkedOrderNotFoundMessage` and `myEsimsLinkedOrderNotFoundDismiss`, have English defaults. Implement them to translate the alert.

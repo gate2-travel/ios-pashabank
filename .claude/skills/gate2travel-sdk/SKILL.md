@@ -171,14 +171,12 @@ Follow in order:
 
 ## Upgrading from 1.x
 
-When the project still uses a 1.x integration:
+When the project still uses a 1.x integration, move it to this pattern:
 
-1. Add `onCancel:` after `onFail:` to every `ESimsFlow`, `ESimsFlowView` and `ESimOrderDetailsView` initializer. Pop nothing in it.
-2. Pop back in `onFail` as in `onComplete`: Close on a failed activation screen now calls `onFail(.orderConfirmationFailed)` once, and `onComplete` means confirmed.
-3. Delete any alert shown for `.orderCreationFailed`: it is no longer sent; the SDK shows its own.
-4. Remove code that expected `onFail` on each failed confirmation attempt, or `onComplete` after one.
-5. Use `error.orderId` to reconcile orders.
-6. `onOrderConfirmed` never shipped; do not add it.
+1. Add `onCancel:` after `onFail:` on every `ESimsFlow`, `ESimsFlowView` and `ESimOrderDetailsView` initializer. In it, release the flow and pop nothing: the user is already back.
+2. Make `onComplete` and `onFail` call the same close function, which pops back to the stack depth recorded before `start` (see the README's Quick start). In `onFail`, log or reconcile `error.orderId` when it is set.
+3. Delete error alerts shown from `onFail`: the SDK already showed the error on its own screen.
+4. Delete code that waits for `onComplete` after a failed confirmation: that now ends in `onFail`, once.
 
 ## Callbacks and events
 
@@ -193,7 +191,7 @@ For what fires when, per entry point and user action, with every log line and an
 | `onFail(ESimFlowError)` | `ESimsFlow` init / `ESimOrderDetailsView` | `.orderConfirmationFailed`: **Close** on the activation screen's error state, after any number of **Try Again**. `.userIdRequired`: My eSIMs or an order link with a blank `userId` | At most once, terminal |
 | `onCancel()` | `ESimsFlow` init / `ESimsFlowView` | The user left before the order was handed over: Back or swipe-back from the flow's first screen (the destination list or the My eSIMs list), or the host removing `ESimsFlowView`. Never from `ESimOrderDetailsView` or a fresh `showOrderResult` | At most once, only before the hand-off |
 
-Initializers, all four closures required: `ESimsFlow(navigationController:onComplete:onFail:onCancel:)` (also with a trailing `localization:`), `ESimsFlowView(onComplete:onProcessPayment:onFail:onCancel:)` (also with a leading `localization:`), `ESimOrderDetailsView(orderId:onComplete:onFail:onCancel:)` (also with `localization:` after `orderId`). There is no `onOrderConfirmed`: `onComplete` is the confirmation.
+Initializers, all four closures required: `ESimsFlow(navigationController:onComplete:onFail:onCancel:)` (also with a trailing `localization:`), `ESimsFlowView(onComplete:onProcessPayment:onFail:onCancel:)` (also with a leading `localization:`), `ESimOrderDetailsView(orderId:onComplete:onFail:onCancel:)` (also with `localization:` after `orderId`).
 
 Rules:
 - Store the `orderId` from `onProcessPayment` durably before you charge. After a successful payment, dismiss your payment UI, then call `showOrderResult(orderId:)` with that exact ID on the same `ESimsFlow`, in the dismissal completion.
