@@ -1,6 +1,6 @@
 # Gate2Travel eSIM SDK for iOS
 
-Version 2.0.1
+Version 2.1.0
 
 The Gate2Travel SDK adds a complete eSIM store to your iOS app: destination search, data plans, purchase, activation (QR code and direct install), the user's purchased eSIMs, and top-ups. The SDK owns every screen. Your app configures it, opens a flow on your navigation controller, takes the payment, and receives the result through callbacks.
 
@@ -76,14 +76,14 @@ Use one of the two paths below. Both give you the same three frameworks.
 1. Make sure Xcode can reach the private repository: **Xcode > Settings > Accounts**, add the GitHub account that was given access to `gate2-travel/ios-pashabank`. On CI, provide an SSH key or a Git credential helper for the same account.
 2. **File > Add Package Dependencies...**
 3. Enter `https://github.com/gate2-travel/ios-pashabank.git`.
-4. Choose a version rule, for example **Up to Next Major Version** from `2.0.1`.
+4. Choose a version rule, for example **Up to Next Major Version** from `2.1.0`.
 5. Add the product **Gate2TravelSDK** to your app target.
 
 In a `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/gate2-travel/ios-pashabank.git", from: "2.0.1"),
+    .package(url: "https://github.com/gate2-travel/ios-pashabank.git", from: "2.1.0"),
 ],
 targets: [
     .target(
@@ -95,11 +95,11 @@ targets: [
 ]
 ```
 
-Release tags are named `v<version>`, for example `v2.0.1`.
+Release tags are named `v<version>`, for example `v2.1.0`.
 
 ### 3.2 Manual XCFrameworks
 
-1. Open the release page for the version you want, for example https://github.com/gate2-travel/ios-pashabank/releases/tag/v2.0.1, and download the three files under **Assets**. The same files are in the repository's `Frameworks` folder at that tag.
+1. Open the release page for the version you want, for example https://github.com/gate2-travel/ios-pashabank/releases/tag/v2.1.0, and download the three files under **Assets**. The same files are in the repository's `Frameworks` folder at that tag.
 2. Unzip all three archives:
    - `Gate2TravelCore.xcframework.zip`
    - `Gate2TravelESims.xcframework.zip`
